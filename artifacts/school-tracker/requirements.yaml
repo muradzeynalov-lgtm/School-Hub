@@ -1,0 +1,12 @@
+packages:
+  "framer-motion": "For fluid layout transitions, modal animations, and staggered lists"
+  "date-fns": "For formatting human-readable dates for tasks and notes"
+  "lucide-react": "For beautiful, consistent academic iconography"
+  "clsx": "Utility for conditionally joining class names"
+  "tailwind-merge": "Utility for merging tailwind classes without style conflicts"
+
+images: []
+
+notes:
+  - Using generated hooks directly from @workspace/api-client-react
+  - Implementing custom highly polished UI components (Button, Modal, Badge) to guarantee flawless visual execution without depending on potentially incomplete local UI setups.
