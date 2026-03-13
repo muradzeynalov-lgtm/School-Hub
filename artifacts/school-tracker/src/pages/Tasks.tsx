@@ -1,41 +1,69 @@
 import { useState } from "react";
-import { 
-  useGetTasks, useCreateTask, useUpdateTask, useDeleteTask, getGetTasksQueryKey, 
-  useGetSubjects, Task, CreateTaskPriority, CreateTaskType 
+import {
+  useGetTasks, useCreateTask, useUpdateTask, useDeleteTask, getGetTasksQueryKey,
+  useGetSubjects, Task, CreateTaskPriority, CreateTaskType
 } from "@workspace/api-client-react";
 import { useQueryClient } from "@tanstack/react-query";
-import { format } from "date-fns";
+import { format, isPast, isToday } from "date-fns";
 import { motion, AnimatePresence } from "framer-motion";
-import { Plus, Trash2, Calendar, Edit2, Filter, AlertCircle } from "lucide-react";
-import { Button } from "@/components/ui/Button";
+import { Plus, Trash2, Calendar, Edit2, Filter, Check, AlertTriangle, Clock, ChevronDown, ChevronUp } from "lucide-react";
 import { Badge } from "@/components/ui/Badge";
 import { Modal } from "@/components/ui/Modal";
+import { Button } from "@/components/ui/Button";
 import { cn } from "@/lib/utils";
+import { useTokens, PRIORITY_TOKENS, TYPE_BONUS_TOKENS } from "@/contexts/TokenContext";
+import { MotivationalQuote } from "@/components/MotivationalQuote";
+
+const PRIORITY_COLORS: Record<string, string> = {
+  high: "#ef4444",
+  medium: "#f59e0b",
+  low: "#10b981",
+};
+
+const TYPE_LABELS: Record<string, string> = {
+  homework: "Homework",
+  project: "Project",
+  exam: "Exam",
+  reading: "Reading",
+  other: "Other",
+};
 
 export default function Tasks() {
   const queryClient = useQueryClient();
+  const { earnTokens } = useTokens();
   const { data: tasks, isLoading } = useGetTasks();
   const { data: subjects } = useGetSubjects();
-  
+
   const { mutate: createTask, isPending: isCreating } = useCreateTask({
-    mutation: { onSuccess: () => { queryClient.invalidateQueries({ queryKey: getGetTasksQueryKey() }); setIsModalOpen(false); resetForm(); } }
+    mutation: {
+      onSuccess: () => {
+        queryClient.invalidateQueries({ queryKey: getGetTasksQueryKey() });
+        setIsModalOpen(false);
+        resetForm();
+      }
+    }
   });
-  
-  const { mutate: updateTask, isPending: isUpdating } = useUpdateTask({
-    mutation: { onSuccess: () => { queryClient.invalidateQueries({ queryKey: getGetTasksQueryKey() }); setIsModalOpen(false); resetForm(); } }
+
+  const { mutate: updateTask } = useUpdateTask({
+    mutation: {
+      onSuccess: (data, variables) => {
+        queryClient.invalidateQueries({ queryKey: getGetTasksQueryKey() });
+        setIsModalOpen(false);
+        resetForm();
+      }
+    }
   });
 
   const { mutate: deleteTask } = useDeleteTask({
     mutation: { onSuccess: () => queryClient.invalidateQueries({ queryKey: getGetTasksQueryKey() }) }
   });
 
-  const [filter, setFilter] = useState<"all" | "pending" | "completed">("all");
+  const [filter, setFilter] = useState<"all" | "pending" | "completed">("pending");
   const [subjectFilter, setSubjectFilter] = useState<number | "all">("all");
-
   const [isModalOpen, setIsModalOpen] = useState(false);
-  const [editingId, setEditingId] = useState<number | null>(null);
-  
-  // Form State
+  const [editingTask, setEditingTask] = useState<Task | null>(null);
+  const [showFilters, setShowFilters] = useState(false);
+
   const [title, setTitle] = useState("");
   const [description, setDescription] = useState("");
   const [subjectId, setSubjectId] = useState("");
@@ -44,17 +72,18 @@ export default function Tasks() {
   const [type, setType] = useState<typeof CreateTaskType[keyof typeof CreateTaskType]>("homework");
 
   const resetForm = () => {
-    setTitle(""); setDescription(""); setSubjectId(""); setDueDate(""); setPriority("medium"); setType("homework"); setEditingId(null);
+    setTitle(""); setDescription(""); setSubjectId(""); setDueDate("");
+    setPriority("medium"); setType("homework"); setEditingTask(null);
   };
 
   const openEditModal = (task: Task) => {
     setTitle(task.title);
     setDescription(task.description || "");
     setSubjectId(task.subjectId?.toString() || "");
-    setDueDate(task.dueDate ? new Date(task.dueDate).toISOString().split('T')[0] : "");
+    setDueDate(task.dueDate ? new Date(task.dueDate).toISOString().split("T")[0] : "");
     setPriority(task.priority);
     setType(task.type);
-    setEditingId(task.id);
+    setEditingTask(task);
     setIsModalOpen(true);
   };
 
@@ -66,18 +95,22 @@ export default function Tasks() {
       subjectId: subjectId ? parseInt(subjectId) : null,
       dueDate: dueDate ? new Date(dueDate).toISOString() : null,
       priority,
-      type
+      type,
     };
-
-    if (editingId) {
-      updateTask({ id: editingId, data: taskData });
+    if (editingTask) {
+      updateTask({ id: editingTask.id, data: taskData });
     } else {
       createTask({ data: taskData });
     }
   };
 
   const toggleComplete = (task: Task) => {
-    updateTask({ id: task.id, data: { completed: !task.completed } });
+    const nowCompleted = !task.completed;
+    updateTask({ id: task.id, data: { completed: nowCompleted } });
+    if (nowCompleted) {
+      const tokens = PRIORITY_TOKENS[task.priority] + TYPE_BONUS_TOKENS[task.type];
+      earnTokens(tokens, `${TYPE_LABELS[task.type]} completed`);
+    }
   };
 
   const filteredTasks = tasks?.filter(task => {
@@ -88,129 +121,188 @@ export default function Tasks() {
   }).sort((a, b) => {
     if (a.completed !== b.completed) return a.completed ? 1 : -1;
     if (a.dueDate && b.dueDate) return new Date(a.dueDate).getTime() - new Date(b.dueDate).getTime();
-    return 0;
-  });
+    if (a.dueDate && !b.dueDate) return -1;
+    if (!a.dueDate && b.dueDate) return 1;
+    const priorityOrder = { high: 0, medium: 1, low: 2 };
+    return priorityOrder[a.priority] - priorityOrder[b.priority];
+  }) ?? [];
+
+  const pendingCount = tasks?.filter(t => !t.completed).length ?? 0;
+  const completedCount = tasks?.filter(t => t.completed).length ?? 0;
 
   return (
-    <div className="space-y-8 pb-20 md:pb-0">
-      <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4">
+    <div className="space-y-5 pb-20 md:pb-6">
+      <MotivationalQuote />
+
+      {/* Page Header */}
+      <div className="flex items-center justify-between">
         <div>
-          <h1 className="text-4xl font-display font-extrabold text-foreground">Tasks</h1>
-          <p className="text-muted-foreground mt-2">Manage your assignments and deadlines.</p>
+          <h1 className="text-xl font-semibold text-foreground">Tasks</h1>
+          <p className="text-sm text-muted-foreground mt-0.5">
+            {pendingCount} pending · {completedCount} completed
+          </p>
         </div>
-        <Button onClick={() => { resetForm(); setIsModalOpen(true); }} className="gap-2 shrink-0">
-          <Plus className="w-5 h-5" /> New Task
-        </Button>
+        <button
+          onClick={() => { resetForm(); setIsModalOpen(true); }}
+          className="flex items-center gap-1.5 bg-primary text-white text-sm font-medium px-4 py-2 rounded-md hover:bg-primary/90 transition-colors"
+        >
+          <Plus className="w-4 h-4" />
+          Add Task
+        </button>
       </div>
 
-      <div className="flex flex-wrap gap-3 items-center bg-card p-2 rounded-2xl border shadow-sm">
-        <div className="flex gap-1 bg-secondary/50 p-1 rounded-xl">
-          {(["all", "pending", "completed"] as const).map(f => (
-            <button
-              key={f}
-              onClick={() => setFilter(f)}
-              className={cn(
-                "px-4 py-2 rounded-lg text-sm font-semibold capitalize transition-all",
-                filter === f ? "bg-white text-foreground shadow-sm" : "text-muted-foreground hover:text-foreground hover:bg-white/50"
-              )}
-            >
-              {f}
-            </button>
-          ))}
-        </div>
-
-        <div className="h-8 w-px bg-border mx-2 hidden sm:block" />
-
-        <div className="flex items-center gap-2 flex-1 min-w-[200px]">
-          <Filter className="w-4 h-4 text-muted-foreground shrink-0 ml-2" />
-          <select 
-            className="bg-transparent border-none text-sm font-medium focus:ring-0 w-full cursor-pointer text-foreground outline-none"
-            value={subjectFilter}
-            onChange={(e) => setSubjectFilter(e.target.value === "all" ? "all" : parseInt(e.target.value))}
-          >
-            <option value="all">All Subjects</option>
-            {subjects?.map(s => <option key={s.id} value={s.id}>{s.name}</option>)}
-          </select>
-        </div>
-      </div>
-
-      {isLoading ? (
-        <div className="flex justify-center py-20"><div className="w-8 h-8 border-4 border-primary border-t-transparent rounded-full animate-spin" /></div>
-      ) : filteredTasks?.length === 0 ? (
-        <div className="text-center py-20 bg-card border-2 border-dashed rounded-3xl">
-          <div className="bg-secondary w-16 h-16 rounded-full flex items-center justify-center mx-auto mb-4">
-            <CheckSquare className="w-8 h-8 text-muted-foreground" />
+      {/* Filter Bar */}
+      <div className="bg-white border border-border rounded-lg overflow-hidden">
+        <div className="flex items-center justify-between px-4 py-2.5 border-b border-border">
+          <div className="flex gap-1">
+            {(["all", "pending", "completed"] as const).map((f) => (
+              <button
+                key={f}
+                onClick={() => setFilter(f)}
+                className={cn(
+                  "px-3 py-1.5 rounded text-xs font-medium capitalize transition-colors",
+                  filter === f
+                    ? "bg-primary text-white"
+                    : "text-muted-foreground hover:bg-secondary"
+                )}
+              >
+                {f}
+                <span className="ml-1.5 opacity-70">
+                  {f === "all" ? tasks?.length : f === "pending" ? pendingCount : completedCount}
+                </span>
+              </button>
+            ))}
           </div>
-          <h3 className="text-xl font-bold">No tasks found</h3>
-          <p className="text-muted-foreground mt-1">You're all caught up! Enjoy your free time.</p>
+          <button
+            onClick={() => setShowFilters(!showFilters)}
+            className="flex items-center gap-1 text-xs text-muted-foreground hover:text-foreground transition-colors"
+          >
+            <Filter className="w-3.5 h-3.5" />
+            Filter
+            {showFilters ? <ChevronUp className="w-3 h-3" /> : <ChevronDown className="w-3 h-3" />}
+          </button>
         </div>
-      ) : (
-        <div className="space-y-3">
-          <AnimatePresence>
-            {filteredTasks?.map((task) => {
+
+        {showFilters && (
+          <div className="px-4 py-3 border-b border-border bg-secondary/30">
+            <div className="flex items-center gap-2">
+              <label className="text-xs font-medium text-muted-foreground whitespace-nowrap">Subject:</label>
+              <select
+                className="text-xs border border-border rounded px-2 py-1 bg-white focus:outline-none focus:ring-1 focus:ring-primary"
+                value={subjectFilter}
+                onChange={(e) => setSubjectFilter(e.target.value === "all" ? "all" : parseInt(e.target.value))}
+              >
+                <option value="all">All Subjects</option>
+                {subjects?.map(s => <option key={s.id} value={s.id}>{s.name}</option>)}
+              </select>
+            </div>
+          </div>
+        )}
+
+        {/* Checklist */}
+        {isLoading ? (
+          <div className="flex justify-center py-16">
+            <div className="w-6 h-6 border-2 border-primary border-t-transparent rounded-full animate-spin" />
+          </div>
+        ) : filteredTasks.length === 0 ? (
+          <div className="text-center py-16">
+            <div className="w-12 h-12 bg-secondary rounded-full flex items-center justify-center mx-auto mb-3">
+              <Check className="w-6 h-6 text-muted-foreground" />
+            </div>
+            <p className="text-sm font-medium text-foreground">
+              {filter === "completed" ? "No completed tasks yet" : "No tasks here!"}
+            </p>
+            <p className="text-xs text-muted-foreground mt-1">
+              {filter === "pending" ? "You're all caught up!" : "Try a different filter."}
+            </p>
+          </div>
+        ) : (
+          <AnimatePresence initial={false}>
+            {filteredTasks.map((task, index) => {
               const subject = subjects?.find(s => s.id === task.subjectId);
+              const overdue = task.dueDate && !task.completed && isPast(new Date(task.dueDate)) && !isToday(new Date(task.dueDate));
+              const dueToday = task.dueDate && isToday(new Date(task.dueDate));
+
               return (
                 <motion.div
                   key={task.id}
                   layout
-                  initial={{ opacity: 0, y: 10 }}
-                  animate={{ opacity: 1, y: 0 }}
-                  exit={{ opacity: 0, scale: 0.95 }}
+                  initial={{ opacity: 0 }}
+                  animate={{ opacity: 1 }}
+                  exit={{ opacity: 0, height: 0 }}
                   className={cn(
-                    "group bg-card border rounded-2xl p-4 sm:p-5 flex gap-4 transition-all shadow-sm",
-                    task.completed ? "opacity-60 bg-secondary/30" : "hover:shadow-md hover:border-primary/30"
+                    "checklist-item group",
+                    task.completed && "completed",
+                    index < filteredTasks.length - 1 && "border-b-0 border-t-0",
+                    !task.completed && "border-l-[3px]"
                   )}
+                  style={!task.completed ? { borderLeftColor: PRIORITY_COLORS[task.priority] } : undefined}
                 >
-                  <button 
+                  {/* Checkbox */}
+                  <button
                     onClick={() => toggleComplete(task)}
-                    className={cn(
-                      "w-6 h-6 rounded-full border-2 flex items-center justify-center shrink-0 mt-0.5 transition-colors",
-                      task.completed ? "bg-emerald-500 border-emerald-500 text-white" : "border-muted-foreground/40 hover:border-primary hover:bg-primary/5"
-                    )}
+                    className={cn("custom-checkbox mt-0.5", task.completed && "checked")}
+                    title={task.completed ? "Mark incomplete" : "Mark complete"}
                   >
-                    {task.completed && <CheckSquare className="w-4 h-4" />}
+                    {task.completed && <Check className="w-3 h-3 text-white" strokeWidth={3} />}
                   </button>
 
+                  {/* Content */}
                   <div className="flex-1 min-w-0">
-                    <div className="flex flex-col sm:flex-row sm:items-start justify-between gap-2">
-                      <div>
-                        <h3 className={cn("text-lg font-bold transition-all", task.completed ? "line-through text-muted-foreground" : "text-foreground")}>
+                    <div className="flex items-start justify-between gap-3">
+                      <div className="flex-1 min-w-0">
+                        <span className={cn(
+                          "text-sm font-medium leading-snug",
+                          task.completed ? "line-through text-muted-foreground" : "text-foreground"
+                        )}>
                           {task.title}
-                        </h3>
-                        {task.description && <p className="text-sm text-muted-foreground mt-1 line-clamp-2">{task.description}</p>}
-                      </div>
-                      
-                      <div className="flex flex-wrap gap-2 shrink-0">
-                        {subject && (
-                          <Badge style={{ backgroundColor: `${subject.color}15`, color: subject.color, borderColor: `${subject.color}30` }}>
-                            {subject.name}
-                          </Badge>
+                        </span>
+                        {task.description && (
+                          <p className="text-xs text-muted-foreground mt-0.5 line-clamp-1">{task.description}</p>
                         )}
-                        <Badge variant="outline" className="capitalize">{task.type}</Badge>
-                        {!task.completed && (
-                          <Badge variant={task.priority === 'high' ? 'danger' : task.priority === 'medium' ? 'warning' : 'success'} className="capitalize">
-                            {task.priority}
-                          </Badge>
-                        )}
-                      </div>
-                    </div>
-
-                    <div className="mt-4 flex items-center justify-between text-sm">
-                      <div className="flex items-center gap-4 text-muted-foreground">
-                        {task.dueDate && (
-                          <span className={cn("flex items-center gap-1.5", !task.completed && new Date(task.dueDate) < new Date() ? "text-destructive font-medium" : "")}>
-                            <Calendar className="w-4 h-4" />
-                            {format(new Date(task.dueDate), "MMM d, yyyy")}
+                        <div className="flex flex-wrap items-center gap-2 mt-1.5">
+                          {subject && (
+                            <span
+                              className="text-[11px] font-medium px-2 py-0.5 rounded-full"
+                              style={{ backgroundColor: `${subject.color}18`, color: subject.color }}
+                            >
+                              {subject.name}
+                            </span>
+                          )}
+                          <span className="text-[11px] text-muted-foreground bg-secondary px-2 py-0.5 rounded-full capitalize">
+                            {TYPE_LABELS[task.type]}
                           </span>
-                        )}
+                          {task.dueDate && (
+                            <span className={cn(
+                              "text-[11px] flex items-center gap-1",
+                              overdue ? "text-red-500 font-medium" : dueToday ? "text-amber-600 font-medium" : "text-muted-foreground"
+                            )}>
+                              {overdue ? <AlertTriangle className="w-3 h-3" /> : <Clock className="w-3 h-3" />}
+                              {overdue ? "Overdue · " : dueToday ? "Due today · " : ""}
+                              {format(new Date(task.dueDate), "MMM d")}
+                            </span>
+                          )}
+                          {!task.completed && (
+                            <span className="text-[11px] text-amber-700 bg-amber-50 border border-amber-200 px-2 py-0.5 rounded-full font-medium">
+                              🪙 +{PRIORITY_TOKENS[task.priority] + TYPE_BONUS_TOKENS[task.type]}
+                            </span>
+                          )}
+                        </div>
                       </div>
 
-                      <div className="flex items-center gap-2 opacity-100 sm:opacity-0 sm:group-hover:opacity-100 transition-opacity">
-                        <button onClick={() => openEditModal(task)} className="p-2 text-muted-foreground hover:text-primary hover:bg-primary/10 rounded-lg transition-colors">
-                          <Edit2 className="w-4 h-4" />
+                      {/* Actions */}
+                      <div className="flex items-center gap-1 opacity-0 group-hover:opacity-100 transition-opacity shrink-0">
+                        <button
+                          onClick={() => openEditModal(task)}
+                          className="p-1.5 text-muted-foreground hover:text-primary hover:bg-primary/8 rounded transition-colors"
+                        >
+                          <Edit2 className="w-3.5 h-3.5" />
                         </button>
-                        <button onClick={() => deleteTask({ id: task.id })} className="p-2 text-muted-foreground hover:text-destructive hover:bg-destructive/10 rounded-lg transition-colors">
-                          <Trash2 className="w-4 h-4" />
+                        <button
+                          onClick={() => deleteTask({ id: task.id })}
+                          className="p-1.5 text-muted-foreground hover:text-destructive hover:bg-destructive/8 rounded transition-colors"
+                        >
+                          <Trash2 className="w-3.5 h-3.5" />
                         </button>
                       </div>
                     </div>
@@ -219,94 +311,93 @@ export default function Tasks() {
               );
             })}
           </AnimatePresence>
-        </div>
-      )}
+        )}
+      </div>
 
-      <Modal 
-        isOpen={isModalOpen} 
-        onClose={() => setIsModalOpen(false)} 
-        title={editingId ? "Edit Task" : "Create Task"}
-      >
+      {/* Add Task Modal */}
+      <Modal isOpen={isModalOpen} onClose={() => setIsModalOpen(false)} title={editingTask ? "Edit Task" : "Add Task"}>
         <form onSubmit={handleSubmit} className="space-y-4">
           <div>
-            <label className="block text-sm font-semibold mb-1.5">Task Title *</label>
-            <input 
+            <label className="block text-xs font-semibold text-muted-foreground mb-1.5 uppercase tracking-wide">Title *</label>
+            <input
               required
               value={title}
               onChange={e => setTitle(e.target.value)}
-              className="w-full px-4 py-3 bg-secondary/50 border border-border rounded-xl focus:outline-none focus:ring-2 focus:ring-primary/20 focus:border-primary transition-all"
+              className="w-full px-3 py-2.5 border border-border rounded-md text-sm focus:outline-none focus:ring-2 focus:ring-primary/20 focus:border-primary transition-all"
               placeholder="e.g., Read Chapter 4"
             />
           </div>
-          
+
           <div>
-            <label className="block text-sm font-semibold mb-1.5">Description</label>
-            <textarea 
+            <label className="block text-xs font-semibold text-muted-foreground mb-1.5 uppercase tracking-wide">Description</label>
+            <textarea
               value={description}
               onChange={e => setDescription(e.target.value)}
-              rows={3}
-              className="w-full px-4 py-3 bg-secondary/50 border border-border rounded-xl focus:outline-none focus:ring-2 focus:ring-primary/20 focus:border-primary transition-all resize-none"
-              placeholder="Add details..."
+              rows={2}
+              className="w-full px-3 py-2.5 border border-border rounded-md text-sm focus:outline-none focus:ring-2 focus:ring-primary/20 focus:border-primary transition-all resize-none"
+              placeholder="Optional details..."
             />
           </div>
 
-          <div className="grid grid-cols-2 gap-4">
+          <div className="grid grid-cols-2 gap-3">
             <div>
-              <label className="block text-sm font-semibold mb-1.5">Subject</label>
-              <select 
+              <label className="block text-xs font-semibold text-muted-foreground mb-1.5 uppercase tracking-wide">Subject</label>
+              <select
                 value={subjectId}
                 onChange={e => setSubjectId(e.target.value)}
-                className="w-full px-4 py-3 bg-secondary/50 border border-border rounded-xl focus:outline-none focus:ring-2 focus:ring-primary/20 focus:border-primary transition-all appearance-none"
+                className="w-full px-3 py-2.5 border border-border rounded-md text-sm bg-white focus:outline-none focus:ring-2 focus:ring-primary/20 focus:border-primary transition-all"
               >
                 <option value="">None</option>
                 {subjects?.map(s => <option key={s.id} value={s.id}>{s.name}</option>)}
               </select>
             </div>
-            
+
             <div>
-              <label className="block text-sm font-semibold mb-1.5">Due Date</label>
-              <input 
+              <label className="block text-xs font-semibold text-muted-foreground mb-1.5 uppercase tracking-wide">Due Date</label>
+              <input
                 type="date"
                 value={dueDate}
                 onChange={e => setDueDate(e.target.value)}
-                className="w-full px-4 py-3 bg-secondary/50 border border-border rounded-xl focus:outline-none focus:ring-2 focus:ring-primary/20 focus:border-primary transition-all"
+                className="w-full px-3 py-2.5 border border-border rounded-md text-sm focus:outline-none focus:ring-2 focus:ring-primary/20 focus:border-primary transition-all"
               />
             </div>
 
             <div>
-              <label className="block text-sm font-semibold mb-1.5">Priority</label>
-              <select 
+              <label className="block text-xs font-semibold text-muted-foreground mb-1.5 uppercase tracking-wide">Priority</label>
+              <select
                 value={priority}
                 onChange={e => setPriority(e.target.value as any)}
-                className="w-full px-4 py-3 bg-secondary/50 border border-border rounded-xl focus:outline-none focus:ring-2 focus:ring-primary/20 focus:border-primary transition-all appearance-none capitalize"
+                className="w-full px-3 py-2.5 border border-border rounded-md text-sm bg-white focus:outline-none focus:ring-2 focus:ring-primary/20 focus:border-primary transition-all"
               >
-                <option value="low">Low</option>
-                <option value="medium">Medium</option>
-                <option value="high">High</option>
+                <option value="low">Low (+{PRIORITY_TOKENS.low} tokens)</option>
+                <option value="medium">Medium (+{PRIORITY_TOKENS.medium} tokens)</option>
+                <option value="high">High (+{PRIORITY_TOKENS.high} tokens)</option>
               </select>
             </div>
 
             <div>
-              <label className="block text-sm font-semibold mb-1.5">Type</label>
-              <select 
+              <label className="block text-xs font-semibold text-muted-foreground mb-1.5 uppercase tracking-wide">Type</label>
+              <select
                 value={type}
                 onChange={e => setType(e.target.value as any)}
-                className="w-full px-4 py-3 bg-secondary/50 border border-border rounded-xl focus:outline-none focus:ring-2 focus:ring-primary/20 focus:border-primary transition-all appearance-none capitalize"
+                className="w-full px-3 py-2.5 border border-border rounded-md text-sm bg-white focus:outline-none focus:ring-2 focus:ring-primary/20 focus:border-primary transition-all"
               >
-                <option value="homework">Homework</option>
-                <option value="project">Project</option>
-                <option value="exam">Exam</option>
-                <option value="reading">Reading</option>
-                <option value="other">Other</option>
+                <option value="homework">Homework (+{TYPE_BONUS_TOKENS.homework})</option>
+                <option value="project">Project (+{TYPE_BONUS_TOKENS.project})</option>
+                <option value="exam">Exam (+{TYPE_BONUS_TOKENS.exam})</option>
+                <option value="reading">Reading (+{TYPE_BONUS_TOKENS.reading})</option>
+                <option value="other">Other (+{TYPE_BONUS_TOKENS.other})</option>
               </select>
             </div>
           </div>
 
-          <div className="pt-4 flex justify-end gap-3">
-            <Button type="button" variant="ghost" onClick={() => setIsModalOpen(false)}>Cancel</Button>
-            <Button type="submit" isLoading={isCreating || isUpdating}>
-              {editingId ? "Save Changes" : "Create Task"}
-            </Button>
+          <div className="pt-2 flex justify-end gap-2">
+            <button type="button" onClick={() => setIsModalOpen(false)} className="px-4 py-2 text-sm font-medium text-muted-foreground hover:text-foreground border border-border rounded-md transition-colors">
+              Cancel
+            </button>
+            <button type="submit" className="px-4 py-2 text-sm font-medium bg-primary text-white rounded-md hover:bg-primary/90 transition-colors">
+              {editingTask ? "Save Changes" : "Add Task"}
+            </button>
           </div>
         </form>
       </Modal>
