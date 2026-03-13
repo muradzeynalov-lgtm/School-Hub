@@ -5,6 +5,7 @@ import { TooltipProvider } from "@/components/ui/tooltip";
 import NotFound from "@/pages/not-found";
 import { Layout } from "@/components/Layout";
 import { TokenProvider } from "@/contexts/TokenContext";
+import { CharacterProvider } from "@/contexts/CharacterContext";
 import Dashboard from "@/pages/Dashboard";
 import Tasks from "@/pages/Tasks";
 import Notes from "@/pages/Notes";
@@ -38,10 +39,12 @@ function App() {
     <QueryClientProvider client={queryClient}>
       <TooltipProvider>
         <TokenProvider>
-          <WouterRouter base={import.meta.env.BASE_URL.replace(/\/$/, "")}>
-            <Router />
-          </WouterRouter>
-          <Toaster />
+          <CharacterProvider>
+            <WouterRouter base={import.meta.env.BASE_URL.replace(/\/$/, "")}>
+              <Router />
+            </WouterRouter>
+            <Toaster />
+          </CharacterProvider>
         </TokenProvider>
       </TooltipProvider>
     </QueryClientProvider>
