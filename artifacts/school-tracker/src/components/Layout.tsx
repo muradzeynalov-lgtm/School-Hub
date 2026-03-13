@@ -50,11 +50,11 @@ export function Layout({ children }: { children: React.ReactNode }) {
         </nav>
 
         {/* Character Section */}
-        <div className="px-3 py-4 border-t border-border flex flex-col items-center gap-2">
-          <p className="text-[10px] font-semibold text-muted-foreground uppercase tracking-wider self-start px-1">My Character</p>
+        <div className="py-4 border-t border-border flex flex-col items-center gap-2">
+          <p className="text-[10px] font-semibold text-muted-foreground uppercase tracking-wider">My Character</p>
 
           {/* Character display */}
-          <div className="relative w-full bg-gradient-to-b from-sky-50 to-indigo-50 rounded-xl py-3 flex flex-col items-center">
+          <div className="w-full bg-gradient-to-b from-sky-50 to-indigo-50 flex flex-col items-center py-3">
             <motion.div
               animate={{ y: [0, -5, 0] }}
               transition={{ repeat: Infinity, duration: 2.8, ease: "easeInOut" }}
@@ -72,7 +72,7 @@ export function Layout({ children }: { children: React.ReactNode }) {
           {/* Customize button */}
           <button
             onClick={() => setShopOpen(true)}
-            className="w-full flex items-center justify-center gap-1.5 bg-primary text-white text-xs font-semibold py-2 rounded-lg hover:bg-primary/90 transition-colors"
+            className="mx-3 w-[calc(100%-24px)] flex items-center justify-center gap-1.5 bg-primary text-white text-xs font-semibold py-2 rounded-lg hover:bg-primary/90 transition-colors"
           >
             <Sparkles className="w-3.5 h-3.5" />
             Customize
