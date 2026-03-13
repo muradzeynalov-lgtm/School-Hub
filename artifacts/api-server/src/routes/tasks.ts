@@ -50,8 +50,15 @@ router.get("/", async (req, res) => {
   res.json(tasks);
 });
 
+function coerceDates(raw: Record<string, unknown>) {
+  return {
+    ...raw,
+    dueDate: raw.dueDate ? new Date(raw.dueDate as string) : raw.dueDate,
+  };
+}
+
 router.post("/", async (req, res) => {
-  const body = CreateTaskBody.parse(req.body);
+  const body = CreateTaskBody.parse(coerceDates(req.body));
   const [task] = await db.insert(tasksTable).values(body).returning();
 
   let subject = null;
@@ -65,7 +72,7 @@ router.post("/", async (req, res) => {
 
 router.put("/:id", async (req, res) => {
   const { id } = UpdateTaskParams.parse(req.params);
-  const body = UpdateTaskBody.parse(req.body);
+  const body = UpdateTaskBody.parse(coerceDates(req.body));
 
   const updateData: Record<string, unknown> = {};
   if (body.title !== undefined) updateData.title = body.title;
